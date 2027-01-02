@@ -29,6 +29,7 @@ public sealed class Ichimoku : Indicator
     private readonly RollingWindow _closes;
     private readonly Queue<(decimal A, decimal B)> _ahead = new();
     private readonly Queue<decimal> _pastCloses = new();
+    private int _barsSeen;
 
     public Ichimoku(
         int conversionPeriod = DefaultConversionPeriod,
@@ -87,6 +88,7 @@ public sealed class Ichimoku : Indicator
         _highs.Add(bar.High.Value);
         _lows.Add(bar.Low.Value);
         _closes.Add(bar.Close.Value);
+        _barsSeen++;
         HasInputs = true;
 
         ConversionLine = Midpoint(_conversion);
@@ -110,9 +112,12 @@ public sealed class Ichimoku : Indicator
             ChikouReference = _pastCloses.Dequeue();
         }
 
-        // Ready when the longest line is full AND the cloud over this bar exists: an Ichimoku without its cloud is not
-        // one, and a strategy waiting on IsInitialized is waiting for the whole of it.
-        IsInitialized = _highs.Count >= _spanB && _ahead.Count == _displacement && _pastCloses.Count == _displacement;
+        // Ready when the cloud over this bar was itself computed from full windows. That cloud is the spans from
+        // _displacement bars ago, so the longest line has to have been full back then, not merely by now: with the
+        // defaults the old check turned ready on bar 52, over a cloud whose span B was a midpoint of 26 bars
+        // wearing a 52-bar name, and a strategy trading "above the cloud" traded against that for 26 bars.
+        int longest = Math.Max(_spanB, Math.Max(_conversion, _base));
+        IsInitialized = _barsSeen >= longest + _displacement;
     }
 
     public override void UpdateRaw(decimal value) =>
@@ -130,6 +135,7 @@ public sealed class Ichimoku : Indicator
         _closes.Clear();
         _ahead.Clear();
         _pastCloses.Clear();
+        _barsSeen = 0;
         ConversionLine = 0m;
         BaseLine = 0m;
         SpanAAhead = 0m;

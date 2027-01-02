@@ -218,8 +218,34 @@ public class ExtendedIndicatorTests
         ichimoku.Update(Make.Bar(14m, 12m, 13m));
         ichimoku.Update(Make.Bar(16m, 14m, 15m));
 
+        // A cloud of sorts now exists, but it is the spans from three bars ago, computed from a single bar: the
+        // two-bar lines were not full when it was made, so it is not the cloud this indicator promises yet.
+        Assert.False(ichimoku.IsInitialized);
+
+        ichimoku.Update(Make.Bar(18m, 16m, 17m));
+
         Assert.True(ichimoku.IsInitialized);
-        Assert.Equal(9m, ichimoku.ChikouReference);
+        Assert.Equal(11m, ichimoku.ChikouReference);
+    }
+
+    [Fact]
+    public void Ichimoku_is_not_ready_until_the_cloud_was_computed_from_full_windows()
+    {
+        // Conversion 2, base 3, span B 4, displacement 2: the cloud over bar t is the spans from bar t-2, so it
+        // is first built from full windows on bar 6. On bar 4 the old check already reported ready, over a cloud
+        // whose span B covered two of its four bars and whose base line covered two of its three.
+        Ichimoku ichimoku = new(conversionPeriod: 2, basePeriod: 3, spanBPeriod: 4, displacement: 2);
+        (decimal High, decimal Low, decimal Close)[] bars =
+            [(10m, 8m, 9m), (12m, 10m, 11m), (14m, 12m, 13m), (16m, 14m, 15m), (18m, 16m, 17m), (20m, 18m, 19m)];
+
+        for (int i = 0; i < bars.Length; i++)
+        {
+            ichimoku.Update(Make.Bar(bars[i].High, bars[i].Low, bars[i].Close));
+            Assert.Equal(i == bars.Length - 1, ichimoku.IsInitialized);
+        }
+
+        Assert.Equal(13.5m, ichimoku.CloudTop);
+        Assert.Equal(12m, ichimoku.CloudBottom);
     }
 
     [Fact]
