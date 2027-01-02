@@ -239,12 +239,30 @@ public sealed class BacktestResult
             }
         }
 
+        // Funding payments and module charges moved the balance without touching a position, so they are in the
+        // ending balance and nowhere in realised or unrealised profit. A total that left them out said a perpetual
+        // held through funding at a flat price had made exactly nothing while its balance fell.
+        Dictionary<Currency, decimal> venueCharges = new();
+        foreach (SimulatedExchange exchange in engine.Exchanges.Values)
+        {
+            foreach (FundingPayment payment in exchange.FundingPayments)
+            {
+                venueCharges[payment.Amount.Currency] = venueCharges.GetValueOrDefault(payment.Amount.Currency) + payment.Amount.Amount;
+            }
+
+            foreach (ModuleCharge charge in exchange.ModuleCharges)
+            {
+                venueCharges[charge.Amount.Currency] = venueCharges.GetValueOrDefault(charge.Amount.Currency) + charge.Amount.Amount;
+            }
+        }
+
         Dictionary<Currency, IReadOnlyList<EquityPoint>> curves = new();
         List<CurrencyStatistics> currencyStats = new();
         IEnumerable<Currency> touched = positions.Select(p => p.SettlementCurrency)
             .Concat(positions.SelectMany(p => p.Commissions.Keys))
             .Concat(starting.Keys)
             .Concat(ending.Keys)
+            .Concat(venueCharges.Keys)
             .Distinct();
         foreach (Currency currency in touched)
         {
@@ -277,7 +295,7 @@ public sealed class BacktestResult
             List<double> dailyReturns = DailyReturns(curve, start);
             double sharpe = Sharpe(dailyReturns);
             double sortino = Sortino(dailyReturns);
-            decimal total = realized + unrealized;
+            decimal total = realized + unrealized + venueCharges.GetValueOrDefault(currency);
             decimal endBalance = ending.TryGetValue(currency, out decimal e) ? e : start + realized;
             CurrencyStatistics built = new(currency, start, endBalance, realized, unrealized, total, commissions,
                 start == 0m ? 0m : total / start * Scales.Percent, maxDd, maxDdPct, sharpe, sortino, profitFactor, expectancy);

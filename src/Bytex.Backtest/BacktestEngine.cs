@@ -542,6 +542,12 @@ public sealed class BacktestEngine : IDisposable
     private readonly Dictionary<PositionId, (Currency Currency, decimal Realized)> _realizedPerPosition = new();
     private readonly Dictionary<Currency, decimal> _realized = new();
 
+    // Funding payments and module charges move the balance without touching a position, so neither the realised
+    // accumulation above nor the unrealised marking below ever sees them. They are folded in as the venues record
+    // them: each venue's lists are append-only within a run, so what has been counted is a pair of counts.
+    private readonly Dictionary<Currency, decimal> _venueCharges = new();
+    private readonly Dictionary<SimulatedExchange, (int Funding, int Module)> _chargesSeen = new();
+
     internal IReadOnlyList<EquitySample> EquitySamples => _equity;
 
     private void OnPositionEventForEquity(object message)
@@ -575,6 +581,12 @@ public sealed class BacktestEngine : IDisposable
             totals[currency] = totals.GetValueOrDefault(currency) + realized;
         }
 
+        CollectVenueCharges();
+        foreach ((Currency currency, decimal charged) in _venueCharges)
+        {
+            totals[currency] = totals.GetValueOrDefault(currency) + charged;
+        }
+
         foreach (SimulatedExchange exchange in _exchanges.Values)
         {
             foreach ((Currency currency, Money unrealized) in _tradingRuntime.Portfolio.UnrealizedPnls(exchange.Venue))
@@ -586,6 +598,29 @@ public sealed class BacktestEngine : IDisposable
         foreach ((Currency currency, decimal total) in totals)
         {
             _equity.Add(new EquitySample(ts, currency, total));
+        }
+    }
+
+    private void CollectVenueCharges()
+    {
+        foreach (SimulatedExchange exchange in _exchanges.Values)
+        {
+            (int fundingSeen, int moduleSeen) = _chargesSeen.GetValueOrDefault(exchange);
+            IReadOnlyList<FundingPayment> funding = exchange.FundingPayments;
+            for (int i = fundingSeen; i < funding.Count; i++)
+            {
+                Money amount = funding[i].Amount;
+                _venueCharges[amount.Currency] = _venueCharges.GetValueOrDefault(amount.Currency) + amount.Amount;
+            }
+
+            IReadOnlyList<ModuleCharge> charges = exchange.ModuleCharges;
+            for (int i = moduleSeen; i < charges.Count; i++)
+            {
+                Money amount = charges[i].Amount;
+                _venueCharges[amount.Currency] = _venueCharges.GetValueOrDefault(amount.Currency) + amount.Amount;
+            }
+
+            _chargesSeen[exchange] = (funding.Count, charges.Count);
         }
     }
 
@@ -612,6 +647,8 @@ public sealed class BacktestEngine : IDisposable
         }
 
         _accountsInitialized = false;
+        _venueCharges.Clear();
+        _chargesSeen.Clear();
         _dispatched = 0;
         _lastDispatchedTs = null;
         _lastDispatchedOrder = -1;

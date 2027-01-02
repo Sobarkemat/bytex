@@ -236,4 +236,25 @@ public sealed class FundingTests
         AccountState state = sim.Events.OfType<AccountState>().Last();
         Assert.Equal(100_000m - 5m, state.Balances.Single(b => b.Currency == Currencies.USDT).Total.Amount);
     }
+
+    [Fact]
+    public void Funding_counts_in_the_result_total_and_the_equity_curve()
+    {
+        // Flat price, no fees, one payment: the balance fell by the funding amount and by nothing else, so a result
+        // whose total and curve still read zero is reporting a run that did not happen.
+        using SimHarness sim = SimHarness.Perp(NoFees);
+        sim.Quote(1000, 50_000.0m, 50_000.0m)
+            .At(1500, s => s.Submit(s.Orders.Market(sim.Id, OrderSide.Buy, sim.Qty(1m))))
+            .Quote(2000, 50_000.0m, 50_000.0m)
+            .Funding(2500, Rate)
+            .Quote(3000, 50_000.0m, 50_000.0m)
+            .Run();
+
+        BacktestResult result = sim.Engine.GetResult();
+        CurrencyStatistics usdt = result.Currencies.Single(c => c.Currency.Equals(Currencies.USDT));
+        Assert.Equal(100_000m - 5m, usdt.EndingBalance);
+        Assert.Equal(-5m, usdt.TotalPnl);
+        Assert.Equal(-0.005m, usdt.ReturnPercent);
+        Assert.Equal(100_000m - 5m, result.EquityCurves[Currencies.USDT][^1].Equity);
+    }
 }
